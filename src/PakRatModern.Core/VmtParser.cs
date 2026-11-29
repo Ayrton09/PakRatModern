@@ -26,16 +26,8 @@ namespace PakRatModern.Core
         /// <summary>Parametros cuyo valor es otro material (.vmt).</summary>
         private static readonly HashSet<string> MaterialKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "bottommaterial", "crackmaterial",
+            "bottommaterial", "crackmaterial", "underwateroverlay", "fallbackmaterial",
         };
-
-        private static readonly Regex IncludePattern =
-            new Regex(@"^\s*""?include""?\s+(?:""([^""]+)""|([^\s{}]+))",
-                      RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
-
-        private static readonly Regex ParameterPattern =
-            new Regex(@"^\s*""?\$([A-Za-z0-9_]+)""?\s+(?:""([^""]+)""|([^\s{}]+))",
-                      RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
 
         private static readonly Regex NumberPattern =
             new Regex(@"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$", RegexOptions.Compiled);
@@ -54,13 +46,18 @@ namespace PakRatModern.Core
             var refs = new List<string>();
             if (string.IsNullOrWhiteSpace(content)) return refs;
 
-            foreach (Match m in IncludePattern.Matches(content))
-                AddDependency(refs, FirstGroup(m, 1, 2), ".vmt");
-
-            foreach (Match m in ParameterPattern.Matches(content))
+            foreach (var (rawKey, value) in ReadPairs(content))
             {
-                var key = m.Groups[1].Value;
-                var value = FirstGroup(m, 2, 3);
+                if (string.Equals(rawKey, "include", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawKey, "#include", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(rawKey, "#base", StringComparison.OrdinalIgnoreCase))
+                {
+                    AddDependency(refs, value, ".vmt");
+                    continue;
+                }
+
+                if (rawKey.Length < 2 || rawKey[0] != '$') continue;
+                var key = rawKey.Substring(1);
 
                 if (TextureKeys.Contains(key))
                 {
@@ -126,13 +123,82 @@ namespace PakRatModern.Core
                 || candidate.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static string FirstGroup(Match match, params int[] groupIndexes)
+        /// <summary>
+        /// Pares clave/valor del KeyValues, sin importar como esten repartidos
+        /// en lineas. Antes se leia una clave por linea y se perdia todo lo
+        /// escrito en la misma linea que una llave (<c>UnlitGeneric { $basetexture "x" }</c>)
+        /// o despues de otro parametro.
+        /// </summary>
+        private static IEnumerable<(string Key, string Value)> ReadPairs(string content)
         {
-            foreach (var index in groupIndexes)
+            var tokens = Tokenize(content);
+            for (var i = 0; i < tokens.Count; i++)
             {
-                if (match.Groups[index].Success) return match.Groups[index].Value;
+                var key = tokens[i];
+                if (key.IsBrace || i + 1 >= tokens.Count || tokens[i + 1].IsBrace) continue;
+
+                yield return (key.Text, tokens[i + 1].Text);
+                i++;
+
+                // Condicional despues del valor: "$basetexture" "x" [$X360]
+                if (i + 1 < tokens.Count && tokens[i + 1].IsCondition) i++;
             }
-            return string.Empty;
+        }
+
+        private struct Token
+        {
+            public string Text;
+            public bool IsBrace;
+            public bool IsCondition;
+        }
+
+        private static List<Token> Tokenize(string content)
+        {
+            var tokens = new List<Token>();
+            var i = 0;
+            while (i < content.Length)
+            {
+                var c = content[i];
+                if (char.IsWhiteSpace(c)) { i++; continue; }
+
+                if (c == '/' && i + 1 < content.Length && content[i + 1] == '/')
+                {
+                    while (i < content.Length && content[i] != '\n') i++;
+                    continue;
+                }
+
+                if (c == '{' || c == '}')
+                {
+                    tokens.Add(new Token { Text = c.ToString(), IsBrace = true });
+                    i++;
+                    continue;
+                }
+
+                if (c == '"')
+                {
+                    var end = i + 1;
+                    while (end < content.Length && content[end] != '"' && content[end] != '\n') end++;
+                    tokens.Add(new Token { Text = content.Substring(i + 1, end - i - 1) });
+                    i = end < content.Length && content[end] == '"' ? end + 1 : end;
+                    continue;
+                }
+
+                var start = i;
+                while (i < content.Length && !char.IsWhiteSpace(content[i]) &&
+                       content[i] != '"' && content[i] != '{' && content[i] != '}')
+                {
+                    if (content[i] == '/' && i + 1 < content.Length && content[i + 1] == '/') break;
+                    i++;
+                }
+
+                var text = content.Substring(start, i - start);
+                tokens.Add(new Token
+                {
+                    Text = text,
+                    IsCondition = text.Length > 1 && text[0] == '[' && text[text.Length - 1] == ']',
+                });
+            }
+            return tokens;
         }
     }
 }

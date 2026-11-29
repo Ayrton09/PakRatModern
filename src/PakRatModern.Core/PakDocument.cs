@@ -157,7 +157,12 @@ namespace PakRatModern.Core
 
             // Al reemplazar el contenido, el nombre conserva los bytes con que
             // venia: son los que busca el motor.
-            Entries[key] = new PakEntry(key, data, replaced && existing.LegacyName && FitsLatin1(key));
+            // El nombre que ya estaba se conserva, con sus mayusculas, igual que en
+            // la CLI: si no, reemplazar "materials/a.vmt" con "Materials/A.vmt"
+            // daba un PAK distinto en cada herramienta.
+            Entries[key] = replaced
+                ? new PakEntry(existing.FullPath, data, existing.LegacyName)
+                : new PakEntry(key, data);
             IsDirty = true;
             return replaced;
         }
@@ -179,7 +184,7 @@ namespace PakRatModern.Core
 
             var key = ArchivePath.Normalize(newPath);
 
-            if (!string.Equals(key, oldPath, StringComparison.OrdinalIgnoreCase) &&
+            if (!AsciiIgnoreCase.Same(key, oldPath) &&
                 Entries.ContainsKey(key))
             {
                 throw new InvalidOperationException($"An entry with that path already exists: {key}");
@@ -223,6 +228,7 @@ namespace PakRatModern.Core
 
                 var dir = System.IO.Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                ArchivePath.EnsureNoLinks(targetRoot, target, archivePath);
 
                 File.WriteAllBytes(target, entry.Data);
                 written++;
@@ -253,10 +259,11 @@ namespace PakRatModern.Core
             }
 
             var pakBytes = PakArchive.Write(Entries);
-            var updated = Bsp.ApplyPak(pakBytes);
+            var updated = Bsp.BuildWithPak(pakBytes, out var lumps);
 
             if (createBackup) AtomicFile.CreateBackup(target);
             AtomicFile.WriteAllBytes(target, updated);
+            Bsp.Commit(updated, lumps);
 
             Path = target;
             _stamp = FileStamp.Read(target);

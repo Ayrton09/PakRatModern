@@ -68,7 +68,13 @@ if (-not $SkipTests) {
     }
 
     # La CLI viaja dentro del zip: sus pruebas tambien bloquean el release.
+    # Se prueba que Python arranque: el alias de la Microsoft Store existe como
+    # comando pero solo abre la tienda, y hacia fallar el build sin explicacion.
     $python = Get-Command python -ErrorAction SilentlyContinue
+    if ($python) {
+        & $python.Source -c "import sys" 2> $null
+        if ($LASTEXITCODE -ne 0) { $python = $null }
+    }
     if ($python) {
         & $python.Source -m unittest discover -s (Join-Path $projectRoot 'tests')
         if ($LASTEXITCODE -ne 0) {
@@ -83,6 +89,10 @@ if (-not $SkipTests) {
 
 Write-Host 'Publishing application...' -ForegroundColor Cyan
 $publishDir = Join-Path $projectRoot "src\PakRatModern.App\bin\Release\$appTargetFramework\publish"
+
+# Limpia la salida anterior: los *.dll se toman con un comodin, y un DLL viejo
+# que ya no forma parte del proyecto terminaba dentro del zip.
+if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -Recurse -Force }
 
 # ContinuousIntegrationBuild: el exe y el DLL guardan /_/src/... en lugar de la
 # ruta local del disco de quien compila (que incluia el nombre de usuario).

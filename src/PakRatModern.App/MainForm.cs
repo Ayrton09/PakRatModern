@@ -55,6 +55,8 @@ namespace PakRatModern.App
 
             if (!string.IsNullOrWhiteSpace(initialBsp) && File.Exists(initialBsp))
                 OpenBsp(initialBsp);
+            else if (!string.IsNullOrWhiteSpace(initialBsp))
+                SetStatus($"File not found: {initialBsp}");
             else
                 SetStatus("Load a BSP to start.");
         }
@@ -70,6 +72,26 @@ namespace PakRatModern.App
 
             base.OnLoad(e);
             if (DeviceDpi != 96) CenterToScreen();
+            FitToWorkingArea();
+        }
+
+        /// <summary>
+        /// A 150 % en una pantalla de 1080p, o a 100 % en una de 768 de alto, la
+        /// ventana escalada era mas grande que la pantalla y quedaban fuera los
+        /// botones de abajo.
+        /// </summary>
+        private void FitToWorkingArea()
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            var width = Math.Min(Width, area.Width);
+            var height = Math.Min(Height, area.Height);
+            if (width == Width && height == Height && area.Contains(Bounds)) return;
+
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+            Size = new Size(width, height);
+            Location = new Point(
+                Math.Max(area.Left, Math.Min(Left, area.Right - width)),
+                Math.Max(area.Top, Math.Min(Top, area.Bottom - height)));
         }
 
         // ------------------------------------------------------------------ UI
@@ -87,7 +109,10 @@ namespace PakRatModern.App
             DragEnter += OnDragEnter;
             DragDrop += OnDragDrop;
             FormClosing += OnFormClosing;
-            Activated += (s, e) => CheckDiskChanges();
+            // Diferido: Activated tambien salta al cerrar un dialogo, en medio de
+            // la operacion que lo abrio (renombrar, agregar lo escaneado,
+            // cerrar). Recargar ahi cambiaba el documento debajo de esa operacion.
+            Activated += (s, e) => BeginInvoke((Action)CheckDiskChanges);
             LoadIcon();
 
             var mainPanel = BuildMainPanel();
@@ -160,6 +185,16 @@ namespace PakRatModern.App
             panel.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = DarkTheme.Border });
 
             _pathBox = new TextBox { AutoSize = false };
+            // Enter abre la ruta escrita o pegada; antes el campo se podia editar
+            // pero nada lo leia.
+            _pathBox.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                var typed = _pathBox.Text.Trim().Trim('"');
+                if (File.Exists(typed)) OpenBsp(typed);
+                else SetStatus($"File not found: {typed}");
+            };
             var pathHost = new FieldBorder(_pathBox)
             {
                 Left = 10, Top = 9, Width = 610, Height = 22,
@@ -287,6 +322,10 @@ namespace PakRatModern.App
                 BackColor = DarkTheme.Input,
                 ForeColor = DarkTheme.Text,
             };
+            _treeView.DragEnter += OnDragEnter;
+            _treeView.DragDrop += OnDragDrop;
+            _treeView.KeyDown += OnEntriesKeyDown;
+            _listView.KeyDown += OnEntriesKeyDown;
 
             _listHeader = new ListHeaderPanel(_listView);
             _listHeader.ColumnClicked += SetSort;
@@ -376,7 +415,9 @@ namespace PakRatModern.App
             catch (Exception ex)
             {
                 ShowError("Could not open BSP", ex);
-                SetStatus("Load a BSP to start.");
+                SetStatus(_document == null
+                    ? "Load a BSP to start."
+                    : $"Could not open {Path.GetFileName(path)}; {Path.GetFileName(_document.Path)} is still loaded.");
             }
         }
 
@@ -575,7 +616,16 @@ namespace PakRatModern.App
             if (string.Equals(value, _settings.GameRoot, StringComparison.OrdinalIgnoreCase)) return;
 
             _settings.RememberGameRoot(value);
-            _settings.Save();
+            SaveSettings();
+        }
+
+        private void SaveSettings()
+        {
+            try { _settings.Save(); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                SetStatus($"Settings could not be saved: {ex.Message}");
+            }
         }
 
         private void ViewSelected()
@@ -616,6 +666,7 @@ namespace PakRatModern.App
             menu.Items.Add(MenuItem("Add files...", Keys.None, AddFiles));
             menu.Items.Add(MenuItem("Add folder...", Keys.None, AddFolder));
             DarkTheme.Apply(menu);
+            menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
 
             menu.Show(anchor, new Point(0, anchor.Height));
         }
@@ -837,6 +888,7 @@ namespace PakRatModern.App
             if (!BeginBusy()) return;
 
             var reload = false;
+            Exception failure = null;
             try
             {
                 SetStatusImmediate("Saving...");
@@ -849,7 +901,7 @@ namespace PakRatModern.App
             }
             catch (Exception ex)
             {
-                ShowError("Could not save BSP", ex);
+                failure = ex;
                 SetStatus("Save failed");
             }
             finally
@@ -857,6 +909,7 @@ namespace PakRatModern.App
                 EndBusy();
             }
 
+            if (failure != null) ShowError("Could not save BSP", failure);
             if (reload) ReloadFromDisk();
         }
 
@@ -875,13 +928,25 @@ namespace PakRatModern.App
             }
             catch (FileChangedOnDiskException)
             {
-                var answer = MessageBox.Show(this,
+                // Con la ventana deshabilitada, al cerrar el mensaje Windows no
+                // puede devolverle el foco y queda detras de otras ventanas.
+                Enabled = true;
+                DialogResult answer;
+                try
+                {
+                    answer = MessageBox.Show(this,
                     $"{Path.GetFileName(path)} changed on disk after it was opened here (for example, it was recompiled).\n\n" +
                     "Saving now would replace it with the older version loaded in PakRat Modern.\n\n" +
                     "Yes: reload the BSP from disk (changes made here since opening are lost).\n" +
                     "No: overwrite it anyway.\n" +
                     "Cancel: do nothing.",
-                    "BSP changed on disk", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                    "BSP changed on disk", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button3);
+                }
+                finally
+                {
+                    Enabled = false;
+                }
 
                 if (answer == DialogResult.No)
                 {
@@ -903,7 +968,8 @@ namespace PakRatModern.App
         /// </summary>
         private void CheckDiskChanges()
         {
-            if (_document == null || _busy || _checkingDisk) return;
+            if (_document == null || _busy || _checkingDisk || _closing) return;
+            if (ActiveForm != this || !Enabled) return;
 
             _checkingDisk = true;
             try
@@ -914,7 +980,8 @@ namespace PakRatModern.App
                 var answer = MessageBox.Show(this,
                     $"{Path.GetFileName(_document.Path)} changed on disk after it was opened here (for example, it was recompiled).\n\n" +
                     "Reload it now?" + (_document.IsDirty ? " Changes made here since opening will be lost." : string.Empty),
-                    "BSP changed on disk", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    "BSP changed on disk", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    _document.IsDirty ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1);
 
                 if (answer == DialogResult.Yes) ReloadFromDisk();
                 else _dismissedDiskChange = current;
@@ -1049,7 +1116,7 @@ namespace PakRatModern.App
                     _document.AddOrReplace(row.Path, File.ReadAllBytes(diskPath));
                     added++;
                 }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
                 {
                     failed.Add(row.Path);
                 }
@@ -1061,7 +1128,7 @@ namespace PakRatModern.App
             if (failed.Count > 0)
             {
                 MessageBox.Show(this,
-                    "These files could not be read from disk:\n\n" + Sample(failed),
+                    "These files could not be read from disk or have an invalid internal path:\n\n" + Sample(failed),
                     "Some files were not added", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -1074,8 +1141,8 @@ namespace PakRatModern.App
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
 
-                _settings.Save();
-                if (!string.IsNullOrWhiteSpace(_settings.GameRoot)) _gameRootBox.Text = _settings.GameRoot;
+                SaveSettings();
+                _gameRootBox.Text = _settings.GameRoot;
             }
         }
 
@@ -1112,21 +1179,57 @@ namespace PakRatModern.App
         {
             if (!(e.Data.GetData(DataFormats.FileDrop) is string[] paths) || paths.Length == 0) return;
 
+            // Despues de soltar: mientras dura el handler, el Explorador que
+            // origino el arrastre queda congelado esperando, incluso con un
+            // dialogo abierto aca.
+            BeginInvoke((Action)(() => HandleDrop(paths)));
+        }
+
+        private void HandleDrop(string[] paths)
+        {
+            if (_busy) return;
+
             if (paths.Length == 1 && paths[0].EndsWith(".bsp", StringComparison.OrdinalIgnoreCase))
             {
                 OpenBsp(paths[0]);
                 return;
             }
 
-            AddPaths(paths);
+            // Un .bsp no va dentro de otro mapa: se ignora al soltarlo junto con otros archivos.
+            var content = paths.Where(p => !p.EndsWith(".bsp", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (content.Length == 0)
+            {
+                SetStatus("Drop a single .bsp to open it.");
+                return;
+            }
+
+            AddPaths(content);
+            if (content.Length < paths.Length)
+                SetStatus($"{_statusLabel.Text} ({paths.Length - content.Length} .bsp file(s) ignored)");
+        }
+
+        private void OnEntriesKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Delete) { DeleteSelected(); e.Handled = true; }
+            else if (e.KeyCode == Keys.F2) { EditSelectedPath(); e.Handled = true; }
+            else if (e.KeyCode == Keys.Enter) { ViewSelected(); e.Handled = true; }
         }
 
         // --------------------------------------------------------------- Varios
 
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
-            if (_busy || !ConfirmDiscardChanges()) e.Cancel = true;
+            // Mientras se pregunta, cerrar el mensaje reactiva la ventana: sin
+            // esto aparecia ademas "cambio en disco, recargar?" al salir.
+            _closing = true;
+            if (_busy || !ConfirmDiscardChanges())
+            {
+                e.Cancel = true;
+                _closing = false;
+            }
         }
+
+        private bool _closing;
 
         private bool ConfirmDiscardChanges()
         {
@@ -1134,7 +1237,8 @@ namespace PakRatModern.App
 
             return MessageBox.Show(this,
                 "There are unsaved changes. Continue and discard them?",
-                "Unsaved changes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+                "Unsaved changes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         private bool RequireDocument()

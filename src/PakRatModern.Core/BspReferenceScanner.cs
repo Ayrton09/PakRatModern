@@ -23,8 +23,16 @@ namespace PakRatModern.Core
             new Regex("(texture|decal|overlay|material|sprite)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Regex FileishPattern =
-            new Regex(@"([A-Za-z0-9_\-/\.]+\.(vmt|vtf|mdl|wav|mp3|pcf|txt|vcd|raw))",
+            new Regex(@"([A-Za-z0-9_\-/\.]+\.(vmt|vtf|mdl|wav|mp3|ogg|pcf|txt|vcd|raw|bik|avi|webm))",
                       RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        private static readonly Regex SoundValuePattern =
+            new Regex(@"\.(wav|mp3|ogg)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        /// <summary>Separadores de las salidas de entidades: coma, o ESC en los juegos nuevos.</summary>
+        private static readonly char[] OutputSeparators = { ',', '\x1b' };
+
+        private static readonly char[] SoundPrefixChars = "*#@^)(<>!?$}&~`+%".ToCharArray();
 
         private static readonly string[] SkyboxSides = { "up", "dn", "lf", "rt", "ft", "bk" };
 
@@ -85,11 +93,20 @@ namespace PakRatModern.Core
                         AddVScripts(set, value);
                         break;
 
+                    case "message":
+                        // ambient_generic: el sonido completo, que puede tener
+                        // espacios o parentesis que el patron general no toma.
+                        var sound = value.TrimStart(SoundPrefixChars).Trim();
+                        if (SoundValuePattern.IsMatch(sound)) GameReference.AddRef(set, sound);
+                        break;
+
                     default:
                         // Una clave que suene a material y un valor con separador
                         // suele ser una ruta aunque no traiga extension.
                         if (MaterialKeyPattern.IsMatch(key) && (value.Contains("/") || value.Contains("\\")))
                             GameReference.AddMaterialReference(set, value);
+
+                        AddRunScriptFile(set, value);
 
                         foreach (Match fileMatch in FileishPattern.Matches(value))
                         {
@@ -124,17 +141,29 @@ namespace PakRatModern.Core
             }
         }
 
-        /// <summary>El skybox son seis caras, cada una con su .vmt y su .vtf.</summary>
+        /// <summary>
+        /// Una salida "objetivo,RunScriptFile,script,..." carga un script que
+        /// ninguna clave nombra con extension.
+        /// </summary>
+        private static void AddRunScriptFile(ISet<string> set, string value)
+        {
+            var parts = value.Split(OutputSeparators);
+            if (parts.Length >= 3 && string.Equals(parts[1].Trim(), "RunScriptFile", StringComparison.OrdinalIgnoreCase))
+                AddVScripts(set, parts[2]);
+        }
+
+        /// <summary>
+        /// El skybox son seis caras. Solo se agrega el .vmt de cada una: su
+        /// textura sale del propio .vmt, y suponer un .vtf con el mismo nombre
+        /// reportaba como faltante un archivo que el material no usa.
+        /// </summary>
         private static void AddSkybox(ISet<string> set, string skyName)
         {
             var sky = skyName.Replace('\\', '/').Trim('/');
             if (string.IsNullOrWhiteSpace(sky)) return;
 
             foreach (var side in SkyboxSides)
-            {
                 GameReference.AddRef(set, $"materials/skybox/{sky}{side}.vmt");
-                GameReference.AddRef(set, $"materials/skybox/{sky}{side}.vtf");
-            }
         }
 
         private static void CollectFromTexData(BspFile bsp, ISet<string> set)

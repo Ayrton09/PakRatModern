@@ -79,7 +79,7 @@ namespace PakRatModern.Core
         /// </summary>
         public static Dictionary<string, PakEntry> NewEntryMap()
         {
-            return new Dictionary<string, PakEntry>(StringComparer.OrdinalIgnoreCase);
+            return new Dictionary<string, PakEntry>(AsciiIgnoreCase.Instance);
         }
 
         public static Dictionary<string, PakEntry> Read(byte[] pakBytes) => Read(pakBytes, out _, out _);
@@ -123,14 +123,13 @@ namespace PakRatModern.Core
             var unsupported = ZipInspector.DescribeUnsupported(central);
             if (unsupported != null) throw new NotSupportedException(unsupported);
 
-            if (central.Count > PakLimits.MaxPakEntries)
-                throw new InvalidDataException(
-                    $"PAK has too many entries: {central.Count}. Limit: {PakLimits.MaxPakEntries}.");
+            // Los limites se miran antes de leer nada y sobre todas las entradas
+            // que no son carpetas, tambien las que se van a descartar por su
+            // nombre: es lo que hace la CLI, y asi las dos rechazan lo mismo.
+            CheckLimits(central.Where(e => !e.IsDirectory).ToList());
 
             try
             {
-                long totalUncompressed = 0;
-
                 foreach (var record in central)
                 {
                     if (record.IsDirectory) continue;
@@ -146,15 +145,6 @@ namespace PakRatModern.Core
                         unsafeNames.Add(rawName);
                         continue;
                     }
-
-                    if (record.UncompressedSize > PakLimits.MaxPakEntryBytes)
-                        throw new InvalidDataException(
-                            $"PAK entry is too large: {name} ({record.UncompressedSize} bytes). Limit: {PakLimits.MaxPakEntryBytes} bytes.");
-
-                    totalUncompressed += record.UncompressedSize;
-                    if (totalUncompressed > PakLimits.MaxPakTotalBytes)
-                        throw new InvalidDataException(
-                            $"PAK uncompressed total is too large. Limit: {PakLimits.MaxPakTotalBytes} bytes.");
 
                     var data = ReadEntry(pakBytes, record, name);
                     var legacyName = !record.IsUtf8;
@@ -186,6 +176,26 @@ namespace PakRatModern.Core
             return entries;
         }
 
+        private static void CheckLimits(IReadOnlyList<ZipCentralEntry> files)
+        {
+            if (files.Count > PakLimits.MaxPakEntries)
+                throw new InvalidDataException(
+                    $"PAK has too many entries: {files.Count}. Limit: {PakLimits.MaxPakEntries}.");
+
+            long total = 0;
+            foreach (var file in files)
+            {
+                if (file.UncompressedSize > PakLimits.MaxPakEntryBytes)
+                    throw new InvalidDataException(
+                        $"PAK entry is too large: {file.Name} ({file.UncompressedSize} bytes). Limit: {PakLimits.MaxPakEntryBytes} bytes.");
+
+                total += file.UncompressedSize;
+                if (total > PakLimits.MaxPakTotalBytes)
+                    throw new InvalidDataException(
+                        $"PAK uncompressed total is too large. Limit: {PakLimits.MaxPakTotalBytes} bytes.");
+            }
+        }
+
         /// <summary>
         /// Extrae y verifica una entrada. Nunca produce mas bytes de los
         /// declarados (un ZIP de 1 KB que declara 10 bytes podria inflar
@@ -199,9 +209,15 @@ namespace PakRatModern.Core
                 throw new InvalidDataException($"PAK entry {name} has no valid local header.");
 
             var at = (int)local;
-            var start = local + 30 + BitConverter.ToUInt16(zip, at + 26) + BitConverter.ToUInt16(zip, at + 28);
+            var localNameLength = BitConverter.ToUInt16(zip, at + 26);
+            var start = local + 30 + localNameLength + BitConverter.ToUInt16(zip, at + 28);
             if (start + record.CompressedSize > zip.Length)
                 throw new InvalidDataException($"PAK entry {name} is truncated.");
+
+            // Como zipfile de Python: si la cabecera local nombra otro archivo,
+            // el ZIP esta danado y no se sabe cual de los dos nombres vale.
+            if (!SameBytes(zip, at + 30, localNameLength, record.NameBytes))
+                throw new InvalidDataException($"PAK entry {name} has a different name in its local header.");
 
             var declared = record.UncompressedSize;
             byte[] data;
@@ -234,8 +250,27 @@ namespace PakRatModern.Core
             return data;
         }
 
+        private static bool SameBytes(byte[] buffer, int offset, int length, byte[] expected)
+        {
+            if (length != expected.Length) return false;
+            for (var i = 0; i < length; i++)
+            {
+                if (buffer[offset + i] != expected[i]) return false;
+            }
+            return true;
+        }
+
+        /// <summary>Deflate no comprime mas de 1032 a 1: un tamano mayor es mentira.</summary>
+        private const long MaxDeflateRatio = 1032;
+
         private static byte[] Inflate(byte[] zip, int start, int length, long declared, string name)
         {
+            // Se rechaza antes de reservar el buffer: si no, 30 bytes que dicen
+            // "512 MB" obligaban a reservar 512 MB para despues fallar.
+            if (declared > (long)length * MaxDeflateRatio + 1024)
+                throw new InvalidDataException(
+                    $"PAK entry {name} is truncated: {length} compressed bytes cannot hold {declared} bytes.");
+
             var data = new byte[declared];
             var total = 0;
 

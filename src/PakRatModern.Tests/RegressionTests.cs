@@ -433,7 +433,14 @@ namespace PakRatModern.Tests
             var lumps = standard.Lumps.Select(l => l.Clone()).ToArray();
             lumps[PakLimits.PakLumpIndex].Version = 1;
             var raw = (byte[])standard.Raw.Clone();
-            BspFile.SerializeHeader(standard.Version, standard.MapRevision, lumps, LumpLayout.VersionFirst).CopyTo(raw, 0);
+            BspFile.SerializeHeader(PakLimits.Left4Dead2BspVersion, standard.MapRevision, lumps, LumpLayout.VersionFirst).CopyTo(raw, 0);
+
+            // La misma tabla con otra version es una tabla danada, no una de L4D2.
+            var other = (byte[])raw.Clone();
+            BitConverter.GetBytes(20).CopyTo(other, 4);
+            var refused = false;
+            try { BspFile.Parse(other); } catch (InvalidDataException) { refused = true; }
+            check(refused, "l4d2: leyo como L4D2 una tabla danada de un BSP v20");
 
             BspFile bsp = null;
             try { bsp = BspFile.Parse(raw); }

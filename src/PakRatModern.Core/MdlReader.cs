@@ -22,11 +22,58 @@ namespace PakRatModern.Core
         private const int TextureIndexOffset = 208;
         private const int NumCdTexturesOffset = 212;
         private const int CdTextureIndexOffset = 216;
+        private const int NumIncludeModelsOffset = 336;
+        private const int IncludeModelIndexOffset = 340;
+        private const int AnimBlockNameIndexOffset = 348;
+        private const int NumAnimBlocksOffset = 352;
+        private const int IncludeModelStructSize = 8;
+        private const int MaxIncludeModels = 256;
 
         // Topes de cordura: un .mdl legitimo no los alcanza, y evitan que un
         // archivo corrupto haga iterar millones de veces.
         private const int MaxTextures = 4096;
         private const int MaxCdTextures = 1024;
+
+        /// <summary>
+        /// Otros archivos que el motor carga junto con el modelo: los
+        /// <c>$includemodel</c> (tipicamente <c>*_animations.mdl</c>) y el
+        /// <c>.ani</c> con las animaciones externas. Sin ellos el modelo carga
+        /// sin animar o no carga.
+        /// </summary>
+        public static IReadOnlyList<string> GetLinkedFiles(byte[] bytes)
+        {
+            var files = new List<string>();
+            if (bytes == null || bytes.Length < NumAnimBlocksOffset + 4) return files;
+            if (Encoding.ASCII.GetString(bytes, 0, 4) != "IDST") return files;
+
+            var numIncludes = GameReference.ReadInt32Safe(bytes, NumIncludeModelsOffset);
+            var includeIndex = GameReference.ReadInt32Safe(bytes, IncludeModelIndexOffset);
+            if (numIncludes > 0 && numIncludes <= MaxIncludeModels && includeIndex > 0)
+            {
+                for (var i = 0; i < numIncludes.Value; i++)
+                {
+                    // mstudiomodelgroup_t: szlabelindex, sznameindex, relativos a la struct.
+                    var structOffset = includeIndex.Value + i * IncludeModelStructSize;
+                    if (structOffset < 0 || structOffset + IncludeModelStructSize > bytes.Length) break;
+
+                    var nameOffset = GameReference.ReadInt32Safe(bytes, structOffset + 4);
+                    if (nameOffset == null || nameOffset <= 0) continue;
+
+                    var name = GameReference.ReadNullTerminated(bytes, structOffset + nameOffset.Value);
+                    if (!string.IsNullOrWhiteSpace(name)) files.Add(name);
+                }
+            }
+
+            var numAnimBlocks = GameReference.ReadInt32Safe(bytes, NumAnimBlocksOffset);
+            var animBlockName = GameReference.ReadInt32Safe(bytes, AnimBlockNameIndexOffset);
+            if (numAnimBlocks > 0 && animBlockName > 0)
+            {
+                var name = GameReference.ReadNullTerminated(bytes, animBlockName.Value);
+                if (!string.IsNullOrWhiteSpace(name)) files.Add(name);
+            }
+
+            return files;
+        }
 
         /// <summary>Todas las combinaciones directorio + textura, sin agrupar.</summary>
         public static IReadOnlyList<string> GetMaterialRefs(byte[] bytes)

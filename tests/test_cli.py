@@ -176,6 +176,19 @@ class Reader(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not valid UTF-8"):
             pm.read_pak_entries(pak)
 
+    def test_case_folding_is_ascii_only_like_the_gui(self):
+        entries = pm.PakEntries()
+        entries["materials/k.vmt"] = b"1"
+        entries["materials/K.vmt"] = b"2"
+        entries["materials/\u212a.vmt"] = b"3"
+        self.assertEqual(len(entries), 2)
+
+    def test_only_spaces_are_stripped_like_the_gui(self):
+        with self.assertRaises(ValueError):
+            pm._norm_archive_path("\x1fmaterials/a.vmt")
+        self.assertEqual(pm._norm_archive_path(" materials/a.vmt "), "materials/a.vmt")
+        self.assertEqual(pm._norm_archive_path("materials/\u00a0/a.vmt"), "materials/\u00a0/a.vmt")
+
     def test_unsafe_entries_are_skipped_not_fatal(self):
         pak = raw_zip([("materials/ok.vmt", b"1"), ("../evil.vmt", b"2"), ("C:/abs.vmt", b"3")])
         entries = pm.read_pak_entries(pak)
@@ -235,7 +248,11 @@ class Bsp(unittest.TestCase):
         bsp = pm.parse_bsp_bytes(build_bsp(raw_zip([("materials/a.vmt", b"a")])))
         lumps = [pm.Lump(l.fileofs, l.filelen, l.version, l.fourcc) for l in bsp.lumps]
         lumps[pm.PAK_LUMP_INDEX].version = 1
-        raw = pm._serialize_header(bsp.version, bsp.map_revision, lumps, pm.LAYOUT_VERSION_FIRST) + bsp.raw[pm.HEADER_SIZE:]
+        raw = pm._serialize_header(pm.L4D2_BSP_VERSION, bsp.map_revision, lumps, pm.LAYOUT_VERSION_FIRST) + bsp.raw[pm.HEADER_SIZE:]
+
+        # La misma tabla con otra version es una tabla danada, no una de L4D2.
+        with self.assertRaises(ValueError):
+            pm.parse_bsp_bytes(raw[:4] + struct.pack("<i", 20) + raw[8:])
 
         l4d2 = pm.parse_bsp_bytes(raw)
         self.assertEqual(l4d2.layout, pm.LAYOUT_VERSION_FIRST)
@@ -290,6 +307,30 @@ class Commands(unittest.TestCase):
         (self.root / "map.bsp.bak").unlink()
         self.assertEqual(self.run_cli("remove", self.bsp, "materials/new.vmt", "--inplace", "--no-backup"), 0)
         self.assertFalse((self.root / "map.bsp.bak").exists())
+
+    def test_extract_accepts_patterns_after_options(self):
+        out = self.root / "out"
+        self.assertEqual(self.run_cli("extract", self.bsp, "--out", out, "materials/*"), 0)
+        self.assertEqual((out / "materials" / "old.vmt").read_bytes(), b"old")
+
+    def test_remove_without_matches_writes_nothing(self):
+        self.assertEqual(self.run_cli("remove", self.bsp, "materials/none.vmt", "--inplace"), 1)
+        self.assertFalse((self.root / "map.bsp.bak").exists())
+
+    def test_verify_damaged_deflate_exits_2(self):
+        pak = bytearray(raw_zip([("materials/a.vmt", b"a" * 500)], compression=zipfile.ZIP_DEFLATED))
+        start = 30 + len("materials/a.vmt")
+        pak[start:start + 8] = b"\xff" * 8
+        self.bsp.write_bytes(build_bsp(bytes(pak)))
+        self.assertEqual(self.run_cli("verify", self.bsp), 2)
+
+    def test_list_survives_a_console_that_cannot_show_the_name(self):
+        import subprocess
+        self.bsp.write_bytes(build_bsp(raw_zip([("materials/\u0436.vmt", b"x")])))
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        result = subprocess.run([sys.executable, str(REPO / "pakrat_modern.py"), "list", str(self.bsp)],
+                                capture_output=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_inplace_and_out_are_mutually_exclusive(self):
         with self.assertRaises(SystemExit):

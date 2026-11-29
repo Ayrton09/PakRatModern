@@ -37,9 +37,11 @@ namespace PakRatModern.Core
                 case ".vvd":
                 case ".vtx":
                 case ".phy":
+                case ".ani":
                     return EnsurePrefix(v, "models/");
                 case ".wav":
                 case ".mp3":
+                case ".ogg":
                     return EnsurePrefix(v, "sound/");
                 default:
                     return v;

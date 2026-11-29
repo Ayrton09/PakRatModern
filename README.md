@@ -29,7 +29,7 @@ output.
 2. Run `PakRatModern.exe`. There is no installer.
 3. Open your `.bsp` (or drag it onto the window).
 4. Set **Game Path** to the folder that contains `gameinfo.txt`: `cstrike`, `hl2`, `tf`…
-5. Click **Scan**, review the list, then **Add checked** (or just **Auto**).
+5. Click **Scan**, review the results window, then **Add checked** there (or just click **Auto** in the main window).
 6. **Save**. A `.bak` of the original is kept next to it.
 
 ### Requirements
@@ -81,7 +81,7 @@ gh attestation verify PakRatModern-release.zip -R Ayrton09/PakRatModern
 | **Scan** | Collects every file the map references from the entity lump, the texdata string table and the static prop lump, then follows dependencies: a `.mdl` pulls its `.vvd` / `.vtx` / `.phy` and materials, a `.vmt` pulls its textures and includes, the particle manifest pulls its `.pcf` files and their materials, soundscapes and level sounds pull their `.wav` / `.mp3`. Sprites, projected textures and VScripts are recognised too. |
 | **Classify** | Each reference is marked *Already in PAK*, *Base game VPK* (shipped with the game, so not packed), *Can add* (found on disk) or *Missing on disk*. Engine render targets (`_rt_*`) and optional model files (`.phy`, `.dx80.vtx`, `.sw.vtx`) are not reported as missing. |
 | **Pack** | Add checked results, single files, whole folders, or drag and drop. Internal paths are deduced from the disk location. |
-| **Edit** | Rename internal paths, delete entries, extract to disk, preview any entry as text or hex. |
+| **Edit** | Rename internal paths (F2), delete entries (Del), extract to disk, preview any entry as text or hex (Enter). |
 | **Verify** | Round-trips the PAK through the writer and reader before you save. |
 | **Save safely** | Atomic write, optional `.bak`, 4-byte lump alignment preserved, game lump guarded, and a warning if the BSP was recompiled since you opened it. |
 
@@ -162,9 +162,11 @@ WSL, so on Windows you can call it as:
 | `verify <map.bsp>` | Round-trip the PAK. Exit code 0 if valid, 2 if the PAK is damaged or uses an unsupported compression method, 1 if the BSP itself cannot be read |
 | `extract <map.bsp> [--out DIR] [--overwrite] [PATTERN ...]` | Extract all entries, or those matching case-insensitive globs. Existing files are kept unless `--overwrite` |
 | `add <map.bsp> PATH... --base DIR [--inplace \| --out FILE] [--no-backup]` | Add files or folders; internal paths are relative to `--base` |
-| `remove <map.bsp> NAME... [--inplace \| --out FILE] [--no-backup]` | Remove entries by internal path |
+| `remove <map.bsp> NAME... [--inplace \| --out FILE] [--no-backup]` | Remove entries by internal path. If none matches, nothing is written and the exit code is 1 |
 | `repack <map.bsp> [--inplace \| --out FILE] [--no-backup]` | Rewrite the PAK uncompressed without adding or removing anything |
 | `--version` | Print the version |
+
+Every command exits with 0 on success, 1 on an error and 2 when the PAK uses a compression method that cannot be read (for `verify`, also when the PAK is damaged).
 
 `add`, `remove` and `repack` write `<map>_packed.bsp`, `<map>_stripped.bsp` and
 `<map>_repacked.bsp` by default. Whenever the output already exists, a `.bak`

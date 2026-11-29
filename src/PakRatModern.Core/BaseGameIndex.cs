@@ -52,7 +52,7 @@ namespace PakRatModern.Core
 
             foreach (var searchPath in GameInfo.ReadSearchPathValues(root))
             {
-                var resolved = GameInfo.ResolveSearchPath(root, searchPath);
+                var resolved = GameInfo.TryResolveSearchPath(root, searchPath);
                 if (resolved == null) continue;
 
                 if (Directory.Exists(resolved)) AddVpkFilesFromFolder(vpkFiles, resolved);

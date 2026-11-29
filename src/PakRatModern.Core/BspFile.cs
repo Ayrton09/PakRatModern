@@ -82,7 +82,12 @@ namespace PakRatModern.Core
                 // "todo vacio" (el campo de version suele ser 0). Una de L4D2 de
                 // verdad conserva todos sus lumps: tantos no vacios como offsets
                 // no nulos tiene la tabla.
-                var alternative = ReadLumpTable(raw, LumpLayout.VersionFirst, out _);
+                // Solo para BSP v21, la version de L4D2: una tabla danada de otro
+                // juego se rechaza en lugar de reinterpretarse y reescribirse en
+                // otro orden.
+                var alternative = BitConverter.ToInt32(raw, 4) == PakLimits.Left4Dead2BspVersion
+                    ? ReadLumpTable(raw, LumpLayout.VersionFirst, out _)
+                    : null;
                 if (alternative != null)
                 {
                     var nonEmpty = alternative.Count(l => l.FileLen > 0);
@@ -195,7 +200,19 @@ namespace PakRatModern.Core
         /// </summary>
         public byte[] ApplyPak(byte[] newPak)
         {
-            var lumps = new Lump[PakLimits.LumpCount];
+            var updated = BuildWithPak(newPak, out var lumps);
+            Commit(updated, lumps);
+            return updated;
+        }
+
+        /// <summary>
+        /// Arma el BSP con este PAK sin cambiar el documento. Guardar lo usa
+        /// para no quedar con un BSP en memoria que no es el del disco si la
+        /// escritura falla.
+        /// </summary>
+        public byte[] BuildWithPak(byte[] newPak, out Lump[] lumps)
+        {
+            lumps = new Lump[PakLimits.LumpCount];
             for (var i = 0; i < PakLimits.LumpCount; i++)
                 lumps[i] = Lumps[i].Clone();
 
@@ -207,6 +224,7 @@ namespace PakRatModern.Core
             if (pak.FileLen == 0)
             {
                 var insertAt = Align4(Raw.Length);
+                CheckResultSize((long)insertAt + newPak.Length);
                 updated = new byte[insertAt + newPak.Length];
                 Array.Copy(Raw, 0, updated, 0, Raw.Length);
                 Array.Copy(newPak, 0, updated, insertAt, newPak.Length);
@@ -230,6 +248,7 @@ namespace PakRatModern.Core
                         "Cannot resize PAKFILE because LUMP_GAME_LUMP is after it. " +
                         "This BSP is not safe to grow/shrink.");
 
+                CheckResultSize((long)Raw.Length + delta);
                 updated = new byte[Raw.Length + delta];
                 Array.Copy(Raw, 0, updated, 0, oldStart);
                 Array.Copy(newPak, 0, updated, oldStart, newPak.Length);
@@ -255,16 +274,24 @@ namespace PakRatModern.Core
                 pak.FileLen = newPak.Length;
             }
 
-            if (updated.LongLength > PakLimits.MaxBspBytes)
-                throw new InvalidDataException(
-                    $"Resulting BSP is too large: {updated.LongLength} bytes. Limit: {PakLimits.MaxBspBytes} bytes.");
-
             var header = SerializeHeader(Version, MapRevision, lumps, Layout);
             Array.Copy(header, 0, updated, 0, header.Length);
-
-            Raw = updated;
-            Lumps = lumps;
             return updated;
+        }
+
+        /// <summary>Adopta un BSP armado con <see cref="BuildWithPak"/> una vez escrito.</summary>
+        public void Commit(byte[] raw, Lump[] lumps)
+        {
+            Raw = raw;
+            Lumps = lumps;
+        }
+
+        /// <summary>Antes de reservar memoria: un largo mayor que int.MaxValue lanzaba OverflowException.</summary>
+        private static void CheckResultSize(long length)
+        {
+            if (length > PakLimits.MaxBspBytes)
+                throw new InvalidDataException(
+                    $"Resulting BSP is too large: {length} bytes. Limit: {PakLimits.MaxBspBytes} bytes.");
         }
 
         public static byte[] SerializeHeader(int version, int mapRevision, Lump[] lumps,

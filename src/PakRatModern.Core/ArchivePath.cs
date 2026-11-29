@@ -30,12 +30,15 @@ namespace PakRatModern.Core
             if (string.IsNullOrWhiteSpace(path))
                 throw new ArgumentException("Invalid internal path.", nameof(path));
 
-            var p = path.Replace('\\', '/').Trim();
+            // Solo se quitan espacios: cualquier otro caracter de control queda y
+            // se rechaza abajo, y un espacio no ASCII es parte del nombre. Es la
+            // misma regla que la CLI.
+            var p = path.Replace('\\', '/').Trim(' ');
 
             if (p.StartsWith("/", StringComparison.Ordinal))
                 throw new ArgumentException($"Unsafe absolute internal path: {path}", nameof(path));
 
-            if (string.IsNullOrWhiteSpace(p) || p == ".")
+            if (p.Length == 0 || p == ".")
                 throw new ArgumentException("Invalid internal path.", nameof(path));
 
             if (UnsafeChars.IsMatch(p))
@@ -43,7 +46,7 @@ namespace PakRatModern.Core
 
             foreach (var part in p.Split('/'))
             {
-                if (string.IsNullOrWhiteSpace(part) || part == "." || part == "..")
+                if (part.Length == 0 || part == "." || part == "..")
                     throw new ArgumentException($"Unsafe internal path: {path}", nameof(path));
 
                 if (part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal))
@@ -192,6 +195,18 @@ namespace PakRatModern.Core
         /// </summary>
         private static string FromKnownRoot(string[] parts)
         {
+            // Un material siempre se carga desde materials/: si la ruta tiene una
+            // carpeta materials, la mas interna es la raiz aunque haya otra raiz
+            // adentro (materials/vgui/maps, materials/maps/<mapa>/models).
+            if (parts.Length > 1 && IsMaterialFile(parts[parts.Length - 1]))
+            {
+                for (var i = parts.Length - 2; i >= 0; i--)
+                {
+                    if (string.Equals(parts[i], "materials", StringComparison.OrdinalIgnoreCase))
+                        return string.Join("/", parts, i, parts.Length - i);
+                }
+            }
+
             // El ultimo segmento es el nombre del archivo, no una carpeta.
             for (var i = parts.Length - 2; i >= 0; i--)
             {
@@ -208,6 +223,10 @@ namespace PakRatModern.Core
             }
             return null;
         }
+
+        private static bool IsMaterialFile(string fileName) =>
+            fileName.EndsWith(".vmt", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase);
 
         private static bool NestsUnderMaterials(string segment) =>
             string.Equals(segment, "models", StringComparison.OrdinalIgnoreCase) ||
@@ -234,6 +253,28 @@ namespace PakRatModern.Core
         /// Segunda barrera despues de <see cref="Normalize"/>: cubre el caso de un
         /// nombre que el sistema de archivos reinterprete de forma inesperada.
         /// </summary>
+        /// <summary>
+        /// Rechaza una extraccion que pasaria por un enlace (junction o symlink)
+        /// ya presente dentro de la carpeta de destino, como hace la CLI: el
+        /// archivo terminaria fuera de la carpeta elegida.
+        /// </summary>
+        public static void EnsureNoLinks(string targetRoot, string target, string entryName)
+        {
+            var root = Path.GetFullPath(targetRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var current = Path.GetFullPath(target);
+
+            while (current != null && current.Length > root.Length)
+            {
+                var info = new FileInfo(current);
+                if (info.Exists || Directory.Exists(current))
+                {
+                    if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidOperationException($"Unsafe extraction path (goes through a link): {entryName}");
+                }
+                current = Path.GetDirectoryName(current);
+            }
+        }
+
         public static string ResolveExtractionTarget(string targetRoot, string entryName)
         {
             var root = Path.GetFullPath(targetRoot);

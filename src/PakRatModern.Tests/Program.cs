@@ -42,6 +42,7 @@ namespace PakRatModern.Tests
             DocumentTests.Run(Check);
             RegressionTests.Run(Check);
             LzmaTests.Run(Check);
+            ParityAndScanTests.Run(Check);
 
             if (Failures.Count == 0)
             {

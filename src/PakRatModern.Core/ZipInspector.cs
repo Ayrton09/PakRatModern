@@ -107,7 +107,6 @@ namespace PakRatModern.Core
 
             var diskNumber = BitConverter.ToUInt16(zip, eocd + 4);
             var centralDisk = BitConverter.ToUInt16(zip, eocd + 6);
-            var entryCount = BitConverter.ToUInt16(zip, eocd + 10);
             long centralSize = BitConverter.ToUInt32(zip, eocd + 12);
             long centralOffset = BitConverter.ToUInt32(zip, eocd + 16);
 
@@ -123,11 +122,15 @@ namespace PakRatModern.Core
             if (concat < 0)
                 throw new InvalidDataException("PAK central directory is out of range.");
 
-            var entries = new List<ZipCentralEntry>(entryCount);
+            // Se recorre el directorio central por su tamano, no por la cantidad
+            // del EOCD, igual que zipfile de Python: con una cantidad menor que
+            // la real (o mas de 65535 entradas) se perdian entradas sin aviso y
+            // guardar las borraba del mapa.
+            var entries = new List<ZipCentralEntry>();
             var pos = centralOffset + concat;
-            var end = eocd;
+            var end = pos + centralSize;
 
-            for (var i = 0; i < entryCount; i++)
+            for (var i = 0; pos < end; i++)
             {
                 if (pos + 46 > end || BitConverter.ToUInt32(zip, (int)pos) != CentralFileHeaderSignature)
                     throw new InvalidDataException($"PAK central directory entry {i} is damaged.");

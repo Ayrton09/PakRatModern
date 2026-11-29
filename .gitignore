@@ -1,4 +1,4 @@
-﻿# Ignore generated artifacts and local-only files
+# Ignore generated artifacts and local-only files
 release/
 *.zip
 # Los fixtures de prueba si van al repo: el PAK con entradas LZMA es un .zip.
@@ -16,3 +16,35 @@ __pycache__/
 [Oo]bj/
 *.user
 .vs/
+
+# Lo que la aplicacion y la CLI escriben junto a los mapas del usuario
+*.bsp
+*.bak
+*.old
+*.tmp
+
+# Claves, certificados y credenciales
+*.pem
+*.key
+*.pfx
+*.p12
+*.ppk
+id_rsa*
+id_ed25519*
+.env
+.env.*
+!.env.example
+*credentials*
+*secret*
+*.token
+
+# Bases de datos locales
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+
+# Carpetas de asistentes y editores
+.claude/
+.idea/
+.vscode/

@@ -72,10 +72,10 @@ namespace PakRatModern.Core
         private static readonly char[] InvalidPathChars = Path.GetInvalidPathChars();
 
         private static readonly Regex ManifestFilePattern =
-            new Regex(@"""?file""?\s+""([^""]+)""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+            new Regex(@"(?<![A-Za-z0-9_])""?file""?\s+""([^""]+)""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Regex WavePattern =
-            new Regex(@"""?wave""?\s+""([^""]+)""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+            new Regex(@"(?<![A-Za-z0-9_])""?wave""?\s+""([^""]+)""", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static readonly Regex SoundFilePattern =
             new Regex(@"\.(wav|mp3|ogg)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -193,12 +193,35 @@ namespace PakRatModern.Core
         private List<IReadOnlyList<string>> ExpandModelMaterials(ISet<string> refs)
         {
             var unresolved = new List<IReadOnlyList<string>>();
-            var models = refs.Where(r => r.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)).ToList();
+            var pending = new Queue<string>(refs.Where(r => r.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase)));
+            var visited = new HashSet<string>(pending, StringComparer.OrdinalIgnoreCase);
 
-            foreach (var model in models)
+            while (pending.Count > 0)
             {
+                var model = pending.Dequeue();
                 var bytes = ReadBinary(model);
                 if (bytes == null) continue;
+
+                // $includemodel y .ani: el modelo los necesita y los includes
+                // traen sus propios materiales.
+                foreach (var linked in MdlReader.GetLinkedFiles(bytes))
+                {
+                    var linkedRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (linked.EndsWith(".ani", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var ani = GameReference.Normalize(linked);
+                        if (ani != null) refs.Add(ani);
+                        continue;
+                    }
+
+                    GameReference.AddModelWithCompanions(linkedRefs, linked);
+                    foreach (var r in linkedRefs)
+                    {
+                        refs.Add(r);
+                        if (r.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) && visited.Add(r))
+                            pending.Enqueue(r);
+                    }
+                }
 
                 foreach (var candidates in MdlReader.GetMaterialCandidates(bytes))
                 {
@@ -333,14 +356,53 @@ namespace PakRatModern.Core
         private string FindOnDisk(string archivePath)
         {
             if (!IsValidPath(archivePath)) return null;
+            if (_foundOnDisk.TryGetValue(archivePath, out var known)) return known;
+
             var relative = archivePath.Replace('/', Path.DirectorySeparatorChar);
+            var folder = Path.GetDirectoryName(relative) ?? string.Empty;
+            var fileName = Path.GetFileName(relative);
+            string found = null;
+
             foreach (var dir in _searchDirs)
             {
-                var candidate = Path.Combine(dir, relative);
-                if (File.Exists(candidate)) return candidate;
+                if (!ListFolder(Path.Combine(dir, folder)).Contains(fileName)) continue;
+                found = Path.Combine(dir, relative);
+                break;
             }
-            return null;
+
+            _foundOnDisk[archivePath] = found;
+            return found;
         }
+
+        /// <summary>
+        /// Nombres de los archivos de una carpeta, leidos una sola vez. Con
+        /// File.Exists por referencia y por SearchPath, un TF2 con cientos de
+        /// carpetas en custom/ tardaba minutos en escanear un mapa grande.
+        /// </summary>
+        private HashSet<string> ListFolder(string folder)
+        {
+            if (_folderListings.TryGetValue(folder, out var names)) return names;
+
+            names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (Directory.Exists(folder))
+                {
+                    foreach (var file in Directory.EnumerateFiles(folder))
+                        names.Add(Path.GetFileName(file));
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+            {
+                // Carpeta ilegible: para el scan no tiene archivos.
+            }
+
+            _folderListings[folder] = names;
+            return names;
+        }
+
+        private readonly Dictionary<string, string> _foundOnDisk = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, HashSet<string>> _folderListings = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Lo empaquetado gana sobre el disco: es lo que el mapa lleva.</summary>
         private byte[] ReadBinary(string archivePath)

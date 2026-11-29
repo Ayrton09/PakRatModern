@@ -17,6 +17,9 @@ namespace PakRatModern.Core
         public const uint StaticPropGameLumpId = 1936749168;
 
         /// <summary>ident(4) + version(4) + 64 lumps * 16 + mapRevision(4).</summary>
+        /// <summary>Version de BSP de Left 4 Dead 2, la unica que usa <see cref="LumpLayout.VersionFirst"/>.</summary>
+        public const int Left4Dead2BspVersion = 21;
+
         public const int HeaderSize = 4 + 4 + (LumpCount * 16) + 4;
 
         public const long MaxBspBytes = 1024L * 1024 * 1024;

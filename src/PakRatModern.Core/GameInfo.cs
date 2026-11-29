@@ -84,6 +84,10 @@ namespace PakRatModern.Core
             if (string.IsNullOrWhiteSpace(value) || value.Contains("*")) return null;
             if (value == "GAME") return gameRoot;
 
+            // Sin la barra final: con "C:/juego/tf/" GetDirectoryName devolvia
+            // la propia carpeta tf en lugar de la del motor, y los VPK de hl2/
+            // se buscaban adentro de tf/.
+            gameRoot = TrimTrailingSeparators(gameRoot);
             var sourceRoot = Path.GetDirectoryName(gameRoot);
             if (string.IsNullOrWhiteSpace(sourceRoot)) sourceRoot = gameRoot;
 
@@ -121,12 +125,7 @@ namespace PakRatModern.Core
 
             if (string.IsNullOrWhiteSpace(gameRoot)) return result;
 
-            // Un valor con caracteres que no forman una ruta se ignora, no aborta el scan.
-            string TryResolve(string value)
-            {
-                try { return ResolveSearchPath(gameRoot, value); }
-                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { return null; }
-            }
+            string TryResolve(string value) => TryResolveSearchPath(gameRoot, value);
 
             foreach (var raw in ReadSearchPathValues(gameRoot))
             {
@@ -156,6 +155,24 @@ namespace PakRatModern.Core
 
             Add(gameRoot);
             return result;
+        }
+
+        /// <summary>
+        /// Como <see cref="ResolveSearchPath"/>, pero un valor con caracteres que
+        /// no forman una ruta devuelve null en lugar de abortar el scan.
+        /// </summary>
+        public static string TryResolveSearchPath(string gameRoot, string searchPath)
+        {
+            try { return ResolveSearchPath(gameRoot, searchPath); }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { return null; }
+        }
+
+        private static string TrimTrailingSeparators(string path)
+        {
+            var full = Path.GetFullPath(path);
+            var trimmed = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            // "C:\" se deja como esta: sin la barra seria la carpeta actual de C:.
+            return trimmed.Length == 0 || trimmed.EndsWith(":", StringComparison.Ordinal) ? full : trimmed;
         }
 
         private static string CombineToken(string root, string value, int prefixLength)

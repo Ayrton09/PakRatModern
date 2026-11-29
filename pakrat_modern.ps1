@@ -6,13 +6,34 @@ param(
 function Convert-ToWslPath {
     param([string]$Value)
 
-    if ($Value -match '^[A-Za-z]:\\') {
+    # --out=C:\x: se convierte solo la parte de la ruta.
+    if ($Value -match '^(--?[A-Za-z][\w-]*=)(.*)$') {
+        return $Matches[1] + (Convert-ToWslPath -Value $Matches[2])
+    }
+
+    # C:\x y C:/x
+    if ($Value -match '^[A-Za-z]:[\\/]') {
         $drive = $Value.Substring(0, 1).ToLowerInvariant()
         $tail = $Value.Substring(2) -replace '\\', '/'
         return "/mnt/$drive$tail"
     }
 
     return ($Value -replace '\\', '/')
+}
+
+# Windows PowerShell 5.1 (y 7 en modo Legacy) pasa "C:\con espacio\" a los
+# programas con la barra final escapando la comilla, y Python recibe
+# 'C:\con espacio"'. Se duplica esa barra para que llegue bien.
+$legacyQuoting = $PSVersionTable.PSVersion.Major -lt 7 -or
+    ((Get-Variable PSNativeCommandArgumentPassing -ErrorAction SilentlyContinue).Value -eq 'Legacy')
+
+function Protect-NativeArgument {
+    param([string]$Value)
+
+    if ($legacyQuoting -and $Value -match '\s' -and $Value -match '\\+$') {
+        return $Value + $Matches[0]
+    }
+    return $Value
 }
 
 # pakrat_modern.py necesita Python 3.8 o posterior.
@@ -56,7 +77,8 @@ foreach ($candidate in $candidates) {
     $command = [string]$candidate.Command
     $prefixArgs = [string[]]$candidate.Args
     if (Test-Python3Candidate -Command $command -PrefixArgs $prefixArgs) {
-        & $command @prefixArgs $scriptPath @Rest
+        $nativeArgs = @($Rest | ForEach-Object { Protect-NativeArgument -Value $_ })
+        & $command @prefixArgs $scriptPath @nativeArgs
         exit $LASTEXITCODE
     }
 }

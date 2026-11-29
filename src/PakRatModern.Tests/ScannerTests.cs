@@ -99,9 +99,9 @@ namespace PakRatModern.Tests
             check(refs.Contains("models/props/barrel.mdl"), "entidades: no detecto el prop_static");
             check(refs.Contains("models/props/barrel.dx90.vtx"), "entidades: no agrego los acompaniantes del modelo");
             check(refs.Contains("materials/skybox/sky_dustup.vmt"), "entidades: no expandio el skybox");
-            check(refs.Contains("materials/skybox/sky_dustbk.vtf"), "entidades: falta una cara del skybox");
-            check(refs.Count(r => r.StartsWith("materials/skybox/")) == 12,
-                "entidades: el skybox deberia aportar 12 archivos (6 caras x vmt+vtf)");
+            check(refs.Contains("materials/skybox/sky_dustbk.vmt"), "entidades: falta una cara del skybox");
+            check(refs.Count(r => r.StartsWith("materials/skybox/")) == 6,
+                "entidades: el skybox deberia aportar 6 archivos (un .vmt por cara; la textura sale del .vmt)");
             check(refs.Contains("materials/detail/detailsprites.vmt"), "entidades: no detecto detailmaterial");
             check(refs.Contains("materials/decals/custom/graffiti.vmt"), "entidades: no detecto la textura del decal");
             check(!refs.Any(r => r.Contains("*")), "entidades: se colo un brush model");

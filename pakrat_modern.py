@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Iterable, List, Optional, Tuple
 
-__version__ = "1.3.2"
+__version__ = "1.3.3"
 
 LUMP_COUNT = 64
 PAK_LUMP_INDEX = 40
@@ -55,6 +55,7 @@ _UTF8_FLAG = 0x800
 # cabecera.
 LAYOUT_STANDARD = "standard"
 LAYOUT_VERSION_FIRST = "version_first"
+L4D2_BSP_VERSION = 21
 
 
 @dataclass
@@ -72,6 +73,15 @@ class BSPFile:
     map_revision: int
     lumps: List[Lump]
     layout: str = LAYOUT_STANDARD
+
+
+_ASCII_LOWER = {c: c + 32 for c in range(ord("A"), ord("Z") + 1)}
+
+
+def _fold(name: str) -> str:
+    """Minusculas solo en ASCII, como el motor (V_stricmp) y el GUI. str.lower()
+    tambien junta, por ejemplo, el signo Kelvin con la k y el GUI no."""
+    return name.translate(_ASCII_LOWER)
 
 
 class PakEntries(MutableMapping):
@@ -99,19 +109,19 @@ class PakEntries(MutableMapping):
         self.duplicates: List[str] = []
 
     def __setitem__(self, key: str, value) -> None:
-        lowered = key.lower()
+        lowered = _fold(key)
         existing = self._items.get(lowered)
         self._items[lowered] = (existing[0] if existing else key, value)
 
     def __getitem__(self, key: str):
-        return self._items[key.lower()][1]
+        return self._items[_fold(key)][1]
 
     def __delitem__(self, key: str) -> None:
-        del self._items[key.lower()]
-        self._legacy.discard(key.lower())
+        del self._items[_fold(key)]
+        self._legacy.discard(_fold(key))
 
     def __contains__(self, key: object) -> bool:
-        return isinstance(key, str) and key.lower() in self._items
+        return isinstance(key, str) and _fold(key) in self._items
 
     def __iter__(self):
         return (name for name, _ in self._items.values())
@@ -121,16 +131,18 @@ class PakEntries(MutableMapping):
 
     def set_legacy(self, key: str) -> None:
         """Marca un nombre para escribirlo en Latin-1 y sin flag UTF-8, como vino."""
-        name = self._items[key.lower()][0]
+        name = self._items[_fold(key)][0]
         if any(ord(c) > 127 for c in name) and all(ord(c) <= 0xFF for c in name):
-            self._legacy.add(key.lower())
+            self._legacy.add(_fold(key))
 
     def is_legacy(self, key: str) -> bool:
-        return key.lower() in self._legacy
+        return _fold(key) in self._legacy
 
 
 def _norm_archive_path(path: str) -> str:
-    p = path.replace("\\", "/").strip()
+    # Solo espacios, como el GUI: str.strip() tambien quitaba - y
+    # espacios Unicode, que en el GUI se rechazan o forman parte del nombre.
+    p = path.replace("\\", "/").strip(" ")
     if p.startswith("/"):
         raise ValueError(f"Unsafe absolute path inside the BSP: {path}")
     if p in {"", "."}:
@@ -193,7 +205,11 @@ def parse_bsp_bytes(raw: bytes) -> BSPFile:
         # Una tabla danada leida en el otro orden casi siempre parece "todo
         # vacio" (el campo de version suele ser 0). Una de L4D2 de verdad
         # conserva todos sus lumps: tantos no vacios como offsets no nulos.
-        alternative, _ = _read_lump_table(raw, LAYOUT_VERSION_FIRST)
+        # Solo para BSP v21, la version de L4D2: una tabla danada de otro juego
+        # se rechaza en lugar de reinterpretarse y reescribirse en otro orden.
+        alternative = None
+        if version == L4D2_BSP_VERSION:
+            alternative, _ = _read_lump_table(raw, LAYOUT_VERSION_FIRST)
         if alternative is not None:
             non_empty = sum(1 for lump in alternative if lump.filelen > 0)
             positive = sum(1 for i in range(LUMP_COUNT) if struct.unpack_from("<i", raw, 8 + i * 16 + 4)[0] > 0)
@@ -391,12 +407,12 @@ def extract_pak(
     _warn_skipped(entries)
     # fnmatch es insensible a mayusculas en Windows y sensible en Linux; se
     # fuerza insensible en ambos, que es como resuelve rutas el motor.
-    pattern_list = [pat.lower() for pat in (patterns or [])]
+    pattern_list = [_fold(pat) for pat in (patterns or [])]
     count = 0
     skipped = 0
 
     for name, data in entries.items():
-        if pattern_list and not any(fnmatch.fnmatchcase(name.lower(), pat) for pat in pattern_list):
+        if pattern_list and not any(fnmatch.fnmatchcase(_fold(name), pat) for pat in pattern_list):
             continue
         target = _safe_extract_target(out_dir, name)
         if target.exists() and not overwrite:
@@ -514,6 +530,10 @@ def verify_pak(bsp: BSPFile) -> Tuple[bool, str]:
         return False, f"PAK lump is not a valid ZIP: {exc}"
     except (NotImplementedError, UnsupportedCompression) as exc:
         return False, f"PAK uses unsupported compression: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        # Datos comprimidos rotos (zlib, lzma, bz2), un ZIP cifrado o un
+        # offset imposible: el PAK esta danado, y eso es el codigo 2.
+        return False, f"PAK lump is damaged: {exc}"
     except ValueError as exc:
         return False, str(exc)
 
@@ -691,7 +711,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_verify = sub.add_parser("verify", help="Check that the PAK can be read and rewritten")
     p_verify.add_argument("bsp", type=Path)
 
-    args = parser.parse_args(argv)
+    # Con la salida redirigida, Windows usa cp1252 y un nombre en cirilico o
+    # chino cortaba el listado (o daba error despues de haber escrito el BSP).
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+    # parse_known_args y no parse_args: hasta Python 3.12, argparse no acepta
+    # patrones de extract despues de las opciones ("extract m.bsp --out d x/*"),
+    # que es como lo documenta el README.
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        if args.cmd == "extract" and not any(e.startswith("-") for e in extra):
+            args.patterns = list(args.patterns or []) + extra
+        else:
+            parser.error("unrecognized arguments: " + " ".join(extra))
 
     if args.cmd == "add" and not args.base.is_dir():
         parser.error(f"--base is not a folder: {args.base}")
@@ -736,6 +772,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.cmd == "remove":
             removed, new_pak = update_pak_remove(bsp, args.names)
+            if removed == 0:
+                # Sin esto se reescribia el BSP (y su .bak) para no cambiar nada.
+                print("Error: no embedded file matches the given names; nothing was written.", file=sys.stderr)
+                return 1
             new_bytes = apply_pak_to_bsp(bsp, new_pak)
 
             target = _resolve_output(args, "_stripped")

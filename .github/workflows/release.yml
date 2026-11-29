@@ -19,12 +19,15 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: write        # adjuntar el zip y editar las notas
       id-token: write        # firmar la atestacion
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -33,6 +36,25 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
+
+      # El tag, los dos .csproj y la CLI tienen que decir la misma version: si
+      # no, se publicaba un "vX.Y.Z" con los binarios y las notas de otra.
+      - name: Check that the tag matches the version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $versions = @(
+              ([xml](Get-Content -Raw src/PakRatModern.App/PakRatModern.App.csproj)).Project.PropertyGroup.Version
+              ([xml](Get-Content -Raw src/PakRatModern.Core/PakRatModern.Core.csproj)).Project.PropertyGroup.Version
+              ((Select-String -Path pakrat_modern.py -Pattern '^__version__ = "(.+)"').Matches[0].Groups[1].Value)
+          ) | Where-Object { $_ } | ForEach-Object { "v$_" }
+          $wrong = @($versions | Where-Object { $_ -ne $env:TAG })
+          if ($wrong.Count -gt 0 -or $versions.Count -ne 3) {
+              throw "Tag $env:TAG does not match the project versions: $($versions -join ', ')"
+          }
+          $notes = "GITHUB_RELEASE_NOTES_$($env:TAG.TrimStart('v')).md"
+          if (-not (Test-Path -LiteralPath $notes)) { throw "Missing $notes" }
 
       - name: Test, build and package
         run: ./build_release.ps1
@@ -60,6 +82,11 @@ jobs:
 
           $fence = '```'
           $body = (gh release view $env:TAG --json body --jq .body) -join "`n"
+
+          # Al volver a correr el workflow, la seccion anterior (con los hashes
+          # del zip que se acaba de reemplazar) se saca en lugar de duplicarse.
+          $marker = $body.IndexOf("`n## Verifying this download")
+          if ($marker -ge 0) { $body = $body.Substring(0, $marker) }
           $section = @(
               '', '## Verifying this download', '',
               "${fence}text", ($lines -join "`n"), $fence, '',

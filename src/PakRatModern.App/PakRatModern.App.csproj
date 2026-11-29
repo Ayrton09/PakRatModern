@@ -11,7 +11,7 @@
     <Product>PakRat Modern</Product>
     <Company>Ayrton09</Company>
     <Description>Modern Source BSP PAK editor inspired by PakRat</Description>
-    <Version>1.3.2</Version>
+    <Version>1.3.3</Version>
     <ApplicationIcon>..\..\pakrat_modern.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

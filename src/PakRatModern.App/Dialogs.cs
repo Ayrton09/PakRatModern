@@ -78,6 +78,9 @@ namespace PakRatModern.App
     {
         private const int PreviewBytes = 4096;
 
+        // Compartida: una fuente nueva por cada vista previa no se liberaba nunca.
+        private static readonly Font MonoFont = new Font("Consolas", 9f);
+
         public EntryViewerForm(PakEntry entry) : base($"View: {entry.FullPath}", 760, 560, resizable: true)
         {
             var info = new Label
@@ -96,7 +99,7 @@ namespace PakRatModern.App
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Both,
                 WordWrap = false,
-                Font = new Font("Consolas", 9f),
+                Font = MonoFont,
                 BorderStyle = BorderStyle.None,
                 BackColor = DarkTheme.Input,
                 ForeColor = DarkTheme.Text,
@@ -124,7 +127,9 @@ namespace PakRatModern.App
 
             if (LooksLikeText(slice))
             {
-                var text = Encoding.UTF8.GetString(slice);
+                // Un TextBox multilinea solo corta en CRLF: con LF solo, todo el
+                // archivo salia en una linea.
+                var text = Encoding.UTF8.GetString(slice).Replace("\r\n", "\n").Replace("\n", "\r\n");
                 return truncated ? text + $"\r\n\r\n... ({MainForm.FormatSize(data.Length)} total)" : text;
             }
 
@@ -293,8 +298,16 @@ namespace PakRatModern.App
                     string.Empty,
                 };
 
-                File.WriteAllLines(dialog.FileName,
-                    header.Concat(_result.Rows.Select(r => $"{r.StatusText,-18} {r.Path}")));
+                try
+                {
+                    File.WriteAllLines(dialog.FileName,
+                        header.Concat(_result.Rows.Select(r => $"{r.StatusText,-18} {r.Path}")));
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    MessageBox.Show(this, $"Could not write {dialog.FileName}:\n\n{ex.Message}",
+                        "Export failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
             }
         }
     }
@@ -351,7 +364,7 @@ namespace PakRatModern.App
         {
             var carpeta = FolderPicker.Pick(this, "Select the game folder", _settings.GameRoot);
             if (carpeta == null) return;
-            if (!_roots.Items.Contains(carpeta)) _roots.Items.Add(carpeta);
+            if (!_roots.Items.Cast<string>().Contains(carpeta, StringComparer.OrdinalIgnoreCase)) _roots.Items.Add(carpeta);
         }
 
         private void RemoveRoot()

@@ -20,6 +20,7 @@ namespace PakRatModern.App
         private const uint FosNoChangeDir = 0x00000008;
         private const uint FosPathMustExist = 0x00000800;
         private const uint SigdnFileSysPath = 0x80058000;
+        private const int ErrorCancelled = unchecked((int)0x800704C7);
 
         private static readonly Guid ShellItemGuid = new Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
 
@@ -53,19 +54,39 @@ namespace PakRatModern.App
                 {
                     var iid = ShellItemGuid;
                     if (SHCreateItemFromParsingName(initialDirectory, IntPtr.Zero, ref iid, out var folder) == 0 && folder != null)
-                        dialog.SetFolder(folder);
+                    {
+                        try { dialog.SetFolder(folder); }
+                        finally { Marshal.ReleaseComObject(folder); }
+                    }
                 }
 
-                if (dialog.Show(owner) != 0) return null;   // cancelado
+                var hr = dialog.Show(owner);
+                if (hr == ErrorCancelled) return null;
+                if (hr != 0) Marshal.ThrowExceptionForHR(hr);
 
-                dialog.GetResult(out var item);
-                if (item == null) return null;
+                // Desde aca el usuario ya eligio: un error no abre el dialogo
+                // clasico encima, devuelve null.
+                try
+                {
+                    dialog.GetResult(out var item);
+                    if (item == null) return null;
+                    try
+                    {
+                        item.GetDisplayName(SigdnFileSysPath, out var pathPtr);
+                        if (pathPtr == IntPtr.Zero) return null;
 
-                item.GetDisplayName(SigdnFileSysPath, out var pathPtr);
-                if (pathPtr == IntPtr.Zero) return null;
-
-                try { return Marshal.PtrToStringUni(pathPtr); }
-                finally { Marshal.FreeCoTaskMem(pathPtr); }
+                        try { return Marshal.PtrToStringUni(pathPtr); }
+                        finally { Marshal.FreeCoTaskMem(pathPtr); }
+                    }
+                    finally
+                    {
+                        Marshal.ReleaseComObject(item);
+                    }
+                }
+                catch (COMException)
+                {
+                    return null;
+                }
             }
             finally
             {
