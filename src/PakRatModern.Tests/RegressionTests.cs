@@ -32,6 +32,7 @@ namespace PakRatModern.Tests
             TestSaveRefusesFileChangedOnDisk(check);
             TestCrcMismatchIsRejected(check);
             TestLegacyNamesKeepTheirBytes(check);
+            TestInvalidUtf8NameIsRefused(check);
             TestLeft4Dead2Layout(check);
             TestScanSkipsInvalidPathCharacters(check);
             TestScanResolvesModelMaterialsLikeTheEngine(check);
@@ -361,6 +362,22 @@ namespace PakRatModern.Tests
             try { PakArchive.Read(damaged); }
             catch (InvalidDataException ex) { message = ex.Message; }
             check(message != null && message.Contains("CRC"), $"crc: acepto un PAK danado -> {message ?? "sin error"}");
+        }
+
+        /// <summary>
+        /// Un nombre con el flag UTF-8 pero bytes invalidos se leia con
+        /// caracteres de reemplazo y al guardar salia con otro nombre.
+        /// </summary>
+        private static void TestInvalidUtf8NameIsRefused(Action<bool, string> check)
+        {
+            var name = new byte[] { (byte)'m', (byte)'/', (byte)'x', 0xFF, (byte)'.', (byte)'v', (byte)'m', (byte)'t' };
+            var zip = RawZip((name, 0x0800, "hi"));
+
+            string message = null;
+            try { PakArchive.Read(zip); }
+            catch (InvalidDataException ex) { message = ex.Message; }
+            check(message != null && message.Contains("not valid UTF-8"),
+                $"utf8: acepto un nombre UTF-8 invalido -> {message ?? "sin error"}");
         }
 
         /// <summary>

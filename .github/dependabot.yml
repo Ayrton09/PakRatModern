@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # Las Actions son las unicas dependencias externas: el core y la GUI solo
+  # usan .NET Framework y la CLI solo la biblioteca estandar de Python.
+  # Dependabot respeta el pin por SHA y actualiza tambien el comentario.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: CI

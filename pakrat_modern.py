@@ -280,7 +280,18 @@ def read_pak_entries(pak_bytes: bytes) -> PakEntries:
     if not pak_bytes:
         return entries
 
-    with zipfile.ZipFile(io.BytesIO(pak_bytes), "r") as zf:
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(pak_bytes), "r")
+    except UnicodeDecodeError as exc:
+        # zipfile falla con todo el ZIP si un nombre marcado como UTF-8 no lo
+        # es. El GUI lo rechaza igual: reemplazar los bytes invalidos cambiaria
+        # el nombre que busca el motor al guardar.
+        raise ValueError(
+            "PAK has an entry whose name is flagged as UTF-8 but is not valid UTF-8; "
+            "rewriting it would change the name, so the map is refused."
+        ) from exc
+
+    with zf:
         infos = [info for info in zf.infolist() if not info.is_dir()]
         _check_supported(infos)
         _check_limits(len(infos), ((info.filename, info.file_size) for info in infos))

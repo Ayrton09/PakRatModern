@@ -28,8 +28,28 @@ namespace PakRatModern.Core
         /// Nombre decodificado. Sin el flag UTF-8 se lee como Latin-1, que
         /// conserva cada byte tal cual: vbsp y bspzip guardan los bytes crudos
         /// del sistema del mapper y el motor busca esos mismos bytes.
+        /// Un nombre marcado como UTF-8 que no lo es se rechaza: reemplazar los
+        /// bytes invalidos cambiaria al guardar el archivo que busca el motor.
         /// </summary>
-        public string Name => (IsUtf8 ? Encoding.UTF8 : ZipInspector.Latin1).GetString(NameBytes);
+        public string Name
+        {
+            get
+            {
+                if (!IsUtf8) return ZipInspector.Latin1.GetString(NameBytes);
+                try
+                {
+                    return StrictUtf8.GetString(NameBytes);
+                }
+                catch (DecoderFallbackException)
+                {
+                    throw new InvalidDataException(
+                        "PAK has an entry whose name is flagged as UTF-8 but is not valid UTF-8; " +
+                        "rewriting it would change the name, so the map is refused.");
+                }
+            }
+        }
+
+        private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
         public bool IsDirectory => NameBytes.Length > 0 && NameBytes[NameBytes.Length - 1] == (byte)'/';
     }

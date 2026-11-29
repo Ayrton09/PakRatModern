@@ -171,6 +171,11 @@ class Reader(unittest.TestCase):
         with self.assertRaises(zipfile.BadZipFile):
             pm.read_pak_entries(bytes(pak))
 
+    def test_invalid_utf8_name_is_refused(self):
+        pak = stored_zip_with_raw_names([(b"m/x\xff.vmt", 0x800, b"hi")])
+        with self.assertRaisesRegex(ValueError, "not valid UTF-8"):
+            pm.read_pak_entries(pak)
+
     def test_unsafe_entries_are_skipped_not_fatal(self):
         pak = raw_zip([("materials/ok.vmt", b"1"), ("../evil.vmt", b"2"), ("C:/abs.vmt", b"3")])
         entries = pm.read_pak_entries(pak)

@@ -2,7 +2,7 @@
 
 # PakRat Modern
 
-**Pack custom content into Source engine `.bsp` maps — scan, add, verify, done.**
+**Pack custom content into Source engine `.bsp` maps: scan, add, verify, done.**
 
 [![CI](https://github.com/Ayrton09/PakRatModern/actions/workflows/ci.yml/badge.svg)](https://github.com/Ayrton09/PakRatModern/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/Ayrton09/PakRatModern?label=release)](https://github.com/Ayrton09/PakRatModern/releases/latest)
@@ -16,7 +16,7 @@
 PakRat Modern edits the `PAKFILE` lump inside Source `.bsp` files: the embedded
 ZIP where a map carries its custom materials, models, sounds and overviews. It
 scans the map for everything it references, tells you what is missing, and packs
-it — without rebuilding the BSP and without touching any other lump.
+it, without rebuilding the BSP and without touching any other lump.
 
 It ships as a native Windows GUI and a Python CLI that produce byte-identical
 output.
@@ -25,15 +25,33 @@ output.
 
 ## Quick start
 
-1. Download `PakRatModern-release.zip` from the [latest release](https://github.com/Ayrton09/PakRatModern/releases/latest) and extract it anywhere.
-2. Run `PakRatModern.exe`. Nothing to install: it targets .NET Framework 4.7.2, which every supported Windows already has.
+1. Download **`PakRatModern-release.zip`** from the [latest release](https://github.com/Ayrton09/PakRatModern/releases/latest) and extract it anywhere. (The *Source code* archives GitHub adds to every release contain only the source, not the program.)
+2. Run `PakRatModern.exe`. There is no installer.
 3. Open your `.bsp` (or drag it onto the window).
-4. Set **Game Path** to the folder that contains `gameinfo.txt` — `cstrike`, `hl2`, `tf`…
+4. Set **Game Path** to the folder that contains `gameinfo.txt`: `cstrike`, `hl2`, `tf`…
 5. Click **Scan**, review the list, then **Add checked** (or just **Auto**).
 6. **Save**. A `.bak` of the original is kept next to it.
 
-<details>
-<summary><b>Verifying the download</b></summary>
+### Requirements
+
+- Windows 10 (1803 or later) or Windows 11. The app targets .NET Framework 4.7.2, which these already include.
+- For the command line tool only: Python 3.8 or later, on Windows (or through WSL) or Linux.
+
+### What's in the zip
+
+| File | |
+|---|---|
+| `PakRatModern.exe`, `PakRatModern.Core.dll`, `PakRatModern.exe.config` | The application. Keep the three together. |
+| `pakrat_modern.py`, `pakrat_modern.ps1` | The [command line tool](#command-line) and its Windows wrapper. |
+| `README.md`, `LICENSE`, release notes, icon | |
+
+No shortcut is included: right-click `PakRatModern.exe` → *Send to* → *Desktop* if you want one.
+
+The executable is not code-signed, so the first time you run it Windows
+SmartScreen may say *Windows protected your PC*. Choose *More info* → *Run
+anyway*, after [verifying the download](#verifying-the-download) if you like.
+
+### Verifying the download
 
 Every release lists the SHA256 of the zip and of the binaries inside it.
 
@@ -53,7 +71,6 @@ carry a signed build provenance attestation:
 ```powershell
 gh attestation verify PakRatModern-release.zip -R Ayrton09/PakRatModern
 ```
-</details>
 
 ---
 
@@ -62,14 +79,14 @@ gh attestation verify PakRatModern-release.zip -R Ayrton09/PakRatModern
 | | |
 |---|---|
 | **Scan** | Collects every file the map references from the entity lump, the texdata string table and the static prop lump, then follows dependencies: a `.mdl` pulls its `.vvd` / `.vtx` / `.phy` and materials, a `.vmt` pulls its textures and includes, the particle manifest pulls its `.pcf` files and their materials, soundscapes and level sounds pull their `.wav` / `.mp3`. Sprites, projected textures and VScripts are recognised too. |
-| **Classify** | Each reference is marked *Already in PAK*, *Base game VPK* (shipped with the game — not packed), *Can add* (found on disk) or *Missing on disk*. Engine render targets (`_rt_*`) and optional model files (`.phy`, `.dx80.vtx`, `.sw.vtx`) are not reported as missing. |
+| **Classify** | Each reference is marked *Already in PAK*, *Base game VPK* (shipped with the game, so not packed), *Can add* (found on disk) or *Missing on disk*. Engine render targets (`_rt_*`) and optional model files (`.phy`, `.dx80.vtx`, `.sw.vtx`) are not reported as missing. |
 | **Pack** | Add checked results, single files, whole folders, or drag and drop. Internal paths are deduced from the disk location. |
 | **Edit** | Rename internal paths, delete entries, extract to disk, preview any entry as text or hex. |
 | **Verify** | Round-trips the PAK through the writer and reader before you save. |
 | **Save safely** | Atomic write, optional `.bak`, 4-byte lump alignment preserved, game lump guarded, and a warning if the BSP was recompiled since you opened it. |
 
 Files on disk are looked up in **Game Path** and in every `SearchPaths` entry of
-its `gameinfo.txt` — including `custom/*` — in the same order the engine uses,
+its `gameinfo.txt`, including `custom/*`, in the same order the engine uses,
 so a file present in both `custom/` and the game folder is packed from the copy
 the game actually loads. Content already shipped in the game's `_dir.vpk` files
 is recognised and left out of the map. A model texture is looked up in each of
@@ -170,9 +187,9 @@ each side checks it against a shared reference hash.
 - The GUI keeps the whole BSP in memory, so it checks the file before overwriting it: if the map was recompiled after you opened it, it asks before replacing the new build with the old one, and offers to reload it when you come back to the window.
 - Every entry's CRC-32 is checked when reading. A damaged PAK is refused instead of being rewritten with a fresh checksum that would hide the damage.
 - Internal paths are validated on read and write: no `..`, no absolute paths, no NTFS-invalid characters, no reserved device names. Extraction is confined to the chosen folder.
-- Names stored without the ZIP UTF-8 flag (as vbsp and bspzip write them) keep their exact bytes when saved; the engine looks those bytes up.
+- Names stored without the ZIP UTF-8 flag (as vbsp and bspzip write them) keep their exact bytes when saved; the engine looks those bytes up. A name flagged as UTF-8 that is not valid UTF-8 is refused rather than renamed.
 - Size and entry-count limits count the bytes that actually decompress, not what the ZIP directory claims.
-- Paths are case-insensitive, like the engine. Duplicate entries are merged and reported — with a note when their contents differ.
+- Paths are case-insensitive, like the engine. Duplicate entries are merged and reported, with a note when their contents differ.
 
 <details>
 <summary><b>Compressed maps</b></summary>
@@ -238,6 +255,13 @@ tools/                    generates the parity reference and the LZMA fixtures
 The PowerShell GUI that preceded 1.3.0 is kept on the
 [`legacy/powershell-gui`](https://github.com/Ayrton09/PakRatModern/tree/legacy/powershell-gui)
 branch and is no longer maintained.
+
+## Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+Dependencies are kept current by Dependabot: the only external ones are the
+GitHub Actions used to build and test (the app uses only .NET Framework, the
+CLI only the Python standard library).
 
 ## License
 
